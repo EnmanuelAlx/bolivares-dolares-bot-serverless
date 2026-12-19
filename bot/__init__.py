@@ -11,6 +11,7 @@ from bot.commands import (
     command_list,
     format_bcv_bs_to_usd,
     format_bcv_usd_to_bs,
+    format_decimal,
     format_manual_usd_to_bs,
 )
 from bot.constants import TELEGRAM_TOKEN, get_telegram_token
@@ -77,7 +78,7 @@ def _format_user_error(exc: Exception) -> str:
     if isinstance(exc, NotValidAmount):
         return (
             "Error: Ingresa montos numéricos válidos mayores a cero "
-            "(ej: 10 o 10.50)."
+            "(ej: 10 o 10,50)."
         )
     if isinstance(exc, CurrencyNotFoundException):
         return (
@@ -173,8 +174,8 @@ class TelegramBot:
             return [
                 _build_inline_article(
                     article_id="bcv-usd-to-bs",
-                    title=f"💵 Bs. {rate_change} (Tasa BCV: {price})",
-                    description=f"USD → Bs para: {' + '.join(args)} $",
+                    title=f"💵 Bs. {format_decimal(rate_change)} (Tasa BCV: {format_decimal(price)})",
+                    description=f"USD → Bs para: {' + '.join(format_decimal(arg) for arg in args)} $",
                     message_text=message,
                 )
             ]
@@ -196,8 +197,8 @@ class TelegramBot:
             return [
                 _build_inline_article(
                     article_id="bcv-bs-to-usd",
-                    title=f"🇻🇪 $ {rate_change} (Tasa BCV: {price})",
-                    description=f"Bs → USD para: {' + '.join(args)} Bs.",
+                    title=f"🇻🇪 $ {format_decimal(rate_change)} (Tasa BCV: {format_decimal(price)})",
+                    description=f"Bs → USD para: {' + '.join(format_decimal(arg) for arg in args)} Bs.",
                     message_text=message,
                 )
             ]
@@ -215,14 +216,15 @@ class TelegramBot:
             _validate_arg_limits(args)
             if len(args) == 1:
                 PriceCalculator(currency_price=args[0])
+                formatted_rate = format_decimal(args[0])
                 return [
                     _build_inline_article(
                         article_id="hint-manual-amount",
-                        title=f"✏️ Tasa {args[0]} — ahora escribe el monto en USD",
-                        description=f"Ej: /manual {args[0]} 10 o /manual {args[0]} 10 15",
+                        title=f"✏️ Tasa {formatted_rate} — ahora escribe el monto en USD",
+                        description=f"Ej: /manual {formatted_rate} 10 o /manual {formatted_rate} 10 15",
                         message_text=(
-                            f"Tasa elegida: `{args[0]}`. Agrega uno o más montos en dólares.\n"
-                            f"Ej: `/manual {args[0]} 10`"
+                            f"Tasa elegida: `{formatted_rate}`. Agrega uno o más montos en dólares.\n"
+                            f"Ej: `/manual {formatted_rate} 10`"
                         ),
                     )
                 ]
@@ -231,8 +233,8 @@ class TelegramBot:
             return [
                 _build_inline_article(
                     article_id="manual-usd-to-bs",
-                    title=f"✏️ {rate_change} Bs (Tasa manual: {rate})",
-                    description=f"USD → Bs para: {' + '.join(amounts)} $",
+                    title=f"✏️ {format_decimal(rate_change)} Bs (Tasa manual: {format_decimal(rate)})",
+                    description=f"USD → Bs para: {' + '.join(format_decimal(amount) for amount in amounts)} $",
                     message_text=message,
                 )
             ]
@@ -242,17 +244,17 @@ class TelegramBot:
         price = BCVScrapper().get_dollar_price()
         usd_to_bs, usd_message = format_bcv_usd_to_bs(price, tokens)
         bs_to_usd, bs_message = format_bcv_bs_to_usd(price, tokens)
-        amounts_label = " + ".join(tokens)
+        amounts_label = " + ".join(format_decimal(token) for token in tokens)
         return [
             _build_inline_article(
                 article_id="bare-usd-to-bs",
-                title=f"💵 USD → Bs: Bs. {usd_to_bs} (Tasa BCV: {price})",
+                title=f"💵 USD → Bs: Bs. {format_decimal(usd_to_bs)} (Tasa BCV: {format_decimal(price)})",
                 description=f"{amounts_label} $ a Bolívares",
                 message_text=usd_message,
             ),
             _build_inline_article(
                 article_id="bare-bs-to-usd",
-                title=f"🇻🇪 Bs → USD: $ {bs_to_usd} (Tasa BCV: {price})",
+                title=f"🇻🇪 Bs → USD: $ {format_decimal(bs_to_usd)} (Tasa BCV: {format_decimal(price)})",
                 description=f"{amounts_label} Bs. a Dólares",
                 message_text=bs_message,
             ),
@@ -272,7 +274,7 @@ class TelegramBot:
                 _build_inline_article(
                     article_id="hint-invalid-amount",
                     title="⚠️ Monto inválido — sigue escribiendo un número",
-                    description="Usa números válidos (ej: 10, 10.5 o 10,5)",
+                    description="Usa números válidos (ej: 10, 10,50 o 10.50)",
                     message_text="Por favor ingresa montos numéricos válidos.\nEj: `/bcv 10`, `/bs 365` o `/manual 50 10`",
                 )
             ]

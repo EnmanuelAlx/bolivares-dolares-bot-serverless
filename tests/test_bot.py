@@ -27,6 +27,10 @@ from bot.commands import (
     HelpCommand,
     ManualCommand,
     StartCommand,
+    format_bcv_bs_to_usd,
+    format_bcv_usd_to_bs,
+    format_decimal,
+    format_manual_usd_to_bs,
 )
 from scrapper import (
     BCVScrapper,
@@ -227,6 +231,92 @@ class PriceCalculatorValidationTests(unittest.TestCase):
             calc.validate_amounts(["1"] * (MAX_AMOUNTS + 1))
 
 
+class DecimalFormattingTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        clear_bcv_cache()
+
+    def test_format_decimal_handles_decimal_and_str_without_scientific_notation(
+        self,
+    ):
+        self.assertEqual(format_decimal(Decimal("50")), "50")
+        self.assertEqual(format_decimal(Decimal("50.000")), "50,000")
+        self.assertEqual(format_decimal(Decimal("1234567.89")), "1234567,89")
+        self.assertEqual(format_decimal(Decimal("1E+6")), "1000000")
+        self.assertEqual(format_decimal(Decimal("1E-7")), "0,0000001")
+        self.assertEqual(format_decimal("50.5"), "50,5")
+        self.assertEqual(format_decimal("50,5"), "50,5")
+        self.assertEqual(format_decimal("50"), "50")
+
+    def test_format_helpers_return_raw_decimal_and_comma_formatted_text(self):
+        rate_change, usd_msg = format_bcv_usd_to_bs(
+            Decimal("50.123"), ["1000.5", "200,25"]
+        )
+        self.assertEqual(rate_change, Decimal("60185.19225"))
+        self.assertEqual(
+            usd_msg,
+            "La suma de tus montos es: `1200,75` $ \n"
+            "El precio del dólar es: `50,123` \n"
+            "Al cambio sería: Bs. `60185,19225`",
+        )
+
+        bs_change, bs_msg = format_bcv_bs_to_usd(
+            Decimal("50.123"), ["1000,5", "200.25"]
+        )
+        self.assertEqual(bs_change, Decimal("23.956"))
+        self.assertEqual(
+            bs_msg,
+            "La suma de tus montos es: Bs. `1200,75` \n"
+            "El precio del dólar es: `50,123` \n"
+            "Al cambio sería: $ `23,956`",
+        )
+
+        manual_change_dot, manual_msg_dot = format_manual_usd_to_bs(
+            "50.5", ["10.5", "2,5"]
+        )
+        self.assertEqual(manual_change_dot, Decimal("656.50"))
+        self.assertEqual(
+            manual_msg_dot,
+            "La suma de tus montos es: `13,0` $ \n"
+            "Tu precio del dólar es: `50,5` \n"
+            "Al cambio sería: `656,50` Bs",
+        )
+
+        manual_change_comma, manual_msg_comma = format_manual_usd_to_bs(
+            "50,5", ["10"]
+        )
+        self.assertEqual(manual_change_comma, Decimal("505.0"))
+        self.assertEqual(
+            manual_msg_comma,
+            "Tu precio del dólar es: `50,5` \nAl cambio sería: `505,0` Bs",
+        )
+
+    @patch("bot.commands.BCVScrapper")
+    async def test_copy_paste_round_trip_between_bcv_bs_and_calculator(
+        self, mock_scrapper
+    ):
+        rate = Decimal("50.123")
+        mock_scrapper.return_value.get_dollar_price.return_value = rate
+
+        bcv_response = await BCVCommand().execute(["10"])
+        self.assertIn("Bs. `501,230`", bcv_response.text)
+        formatted_bs = bcv_response.text.split("Bs. `")[1].split("`")[0]
+        self.assertEqual(formatted_bs, "501,230")
+
+        bs_response = await BSCommand().execute([formatted_bs])
+        self.assertIn("$ `10,000`", bs_response.text)
+        formatted_usd = bs_response.text.split("$ `")[1].split("`")[0]
+        self.assertEqual(formatted_usd, "10,000")
+
+        bcv_again = await BCVCommand().execute([formatted_usd])
+        self.assertIn("Bs. `501,230000`", bcv_again.text)
+
+        calc = PriceCalculator(currency_price=rate)
+        self.assertEqual(calc.from_bs_to_usd([formatted_bs]), Decimal("10.000"))
+        self.assertEqual(
+            calc.from_usd_to_bs([formatted_usd]), Decimal("501.230000")
+        )
+
+
 class CommandsKeyboardAndBehaviorTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         clear_bcv_cache()
@@ -326,8 +416,8 @@ class CommandsKeyboardAndBehaviorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             response.text,
             "La suma de tus montos es: `30` $ \n"
-            "El precio del dólar es: `50.000` \n"
-            "Al cambio sería: Bs. `1500.000`",
+            "El precio del dólar es: `50,000` \n"
+            "Al cambio sería: Bs. `1500,000`",
         )
 
     @patch("bot.commands.BCVScrapper")
@@ -341,7 +431,7 @@ class CommandsKeyboardAndBehaviorTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(response.reply_markup)
         self.assertEqual(
             response.text,
-            "El precio del dólar es: `50.000` \nAl cambio sería: $ `2.000`",
+            "El precio del dólar es: `50,000` \nAl cambio sería: $ `2,000`",
         )
 
     async def test_manual_with_arguments_preserves_conversion_format(self):
@@ -401,7 +491,7 @@ class TelegramBotFlowTests(unittest.IsolatedAsyncioTestCase):
         payload = _make_message_update("@BolivarDolarBot   /bcv   10   20")
         result = await self.tg_bot.get_response(payload)
 
-        self.assertIn("Bs. `1500.000`", result)
+        self.assertIn("Bs. `1500,000`", result)
         self.mock_send_message.assert_awaited_once()
         kwargs = self.mock_send_message.await_args.kwargs
         self.assertEqual(kwargs["chat_id"], 12345)
@@ -418,7 +508,7 @@ class TelegramBotFlowTests(unittest.IsolatedAsyncioTestCase):
         payload = _make_message_update("/bcv@BolivarDolarBot 10")
         result = await self.tg_bot.get_response(payload)
 
-        self.assertIn("Bs. `500.000`", result)
+        self.assertIn("Bs. `500,000`", result)
         self.mock_send_message.assert_awaited_once()
 
     async def test_get_response_forwards_reply_markup_on_start(self):
@@ -482,10 +572,10 @@ class TelegramBotFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(kwargs["cache_time"], 10)
         results = kwargs["results"]
         self.assertEqual(len(results), 1)
-        self.assertIn("500.000", results[0].title)
-        self.assertIn("50.000", results[0].title)
+        self.assertIn("500,000", results[0].title)
+        self.assertIn("50,000", results[0].title)
         self.assertIn(
-            "Bs. `500.000`", results[0].input_message_content.message_text
+            "Bs. `500,000`", results[0].input_message_content.message_text
         )
 
     @patch("bot.BCVScrapper")
@@ -500,32 +590,43 @@ class TelegramBotFlowTests(unittest.IsolatedAsyncioTestCase):
 
         results = self.mock_answer_inline_query.await_args.kwargs["results"]
         self.assertEqual(len(results), 1)
-        self.assertIn("2.000", results[0].title)
+        self.assertIn("2,000", results[0].title)
+        self.assertIn("50,000", results[0].title)
         self.assertIn(
-            "$ `2.000`", results[0].input_message_content.message_text
+            "$ `2,000`", results[0].input_message_content.message_text
         )
 
     async def test_inline_query_manual_with_rate_and_amount(self):
-        payload = _make_inline_query_update("/manual 50 10")
+        payload = _make_inline_query_update("/manual 50.5 1000")
         await self.tg_bot.get_response(payload)
 
         results = self.mock_answer_inline_query.await_args.kwargs["results"]
         self.assertEqual(len(results), 1)
-        self.assertIn("500", results[0].title)
-        self.assertIn("50", results[0].title)
+        self.assertEqual(
+            results[0].title, "✏️ 50500,0 Bs (Tasa manual: 50,5)"
+        )
         self.assertIn(
-            "`500` Bs", results[0].input_message_content.message_text
+            "Tu precio del dólar es: `50,5`",
+            results[0].input_message_content.message_text,
+        )
+        self.assertIn(
+            "`50500,0` Bs", results[0].input_message_content.message_text
         )
 
     async def test_inline_query_manual_with_only_rate_shows_contextual_hint(
         self,
     ):
-        payload = _make_inline_query_update("/manual 50")
+        payload = _make_inline_query_update("/manual 50.5")
         await self.tg_bot.get_response(payload)
 
         results = self.mock_answer_inline_query.await_args.kwargs["results"]
         self.assertEqual(len(results), 1)
-        self.assertIn("50", results[0].title)
+        self.assertIn("50,5", results[0].title)
+        self.assertNotIn("50.5", results[0].title)
+        self.assertIn("50,5", results[0].description)
+        self.assertIn(
+            "`50,5`", results[0].input_message_content.message_text
+        )
         self.assertIn("monto", results[0].title.lower())
 
     @patch("bot.BCVScrapper")
@@ -533,16 +634,73 @@ class TelegramBotFlowTests(unittest.IsolatedAsyncioTestCase):
         self, mock_scrapper
     ):
         mock_scrapper.return_value.get_dollar_price.return_value = Decimal(
-            "50.000"
+            "50.123"
         )
-        payload = _make_inline_query_update("10")
+        payload = _make_inline_query_update("1000")
         await self.tg_bot.get_response(payload)
 
         mock_scrapper.return_value.get_dollar_price.assert_called_once()
         results = self.mock_answer_inline_query.await_args.kwargs["results"]
         self.assertEqual(len(results), 2)
-        self.assertIn("500.000", results[0].title)
-        self.assertIn("0.200", results[1].title)
+        self.assertEqual(
+            results[0].title,
+            "💵 USD → Bs: Bs. 50123,000 (Tasa BCV: 50,123)",
+        )
+        self.assertEqual(
+            results[1].title,
+            "🇻🇪 Bs → USD: $ 19,951 (Tasa BCV: 50,123)",
+        )
+        self.assertIn(
+            "Bs. `50123,000`", results[0].input_message_content.message_text
+        )
+        self.assertIn(
+            "$ `19,951`", results[1].input_message_content.message_text
+        )
+
+    @patch("bot.BCVScrapper")
+    async def test_inline_query_descriptions_format_dot_decimal_inputs_with_comma(
+        self, mock_scrapper
+    ):
+        mock_scrapper.return_value.get_dollar_price.return_value = Decimal(
+            "50.000"
+        )
+
+        await self.tg_bot.get_response(
+            _make_inline_query_update("/bcv 10.5 20.25")
+        )
+        bcv_results = self.mock_answer_inline_query.await_args.kwargs["results"]
+        self.assertEqual(
+            bcv_results[0].description, "USD → Bs para: 10,5 + 20,25 $"
+        )
+
+        await self.tg_bot.get_response(
+            _make_inline_query_update("/bs 100.5 200.25")
+        )
+        bs_results = self.mock_answer_inline_query.await_args.kwargs["results"]
+        self.assertEqual(
+            bs_results[0].description, "Bs → USD para: 100,5 + 200,25 Bs."
+        )
+
+        await self.tg_bot.get_response(
+            _make_inline_query_update("/manual 50.5 10.5 20.25")
+        )
+        manual_results = self.mock_answer_inline_query.await_args.kwargs[
+            "results"
+        ]
+        self.assertEqual(
+            manual_results[0].description, "USD → Bs para: 10,5 + 20,25 $"
+        )
+
+        await self.tg_bot.get_response(_make_inline_query_update("10.5 20.25"))
+        bare_results = self.mock_answer_inline_query.await_args.kwargs[
+            "results"
+        ]
+        self.assertEqual(
+            bare_results[0].description, "10,5 + 20,25 $ a Bolívares"
+        )
+        self.assertEqual(
+            bare_results[1].description, "10,5 + 20,25 Bs. a Dólares"
+        )
 
     @patch("bot.BCVScrapper")
     async def test_inline_query_invalid_amount_returns_hint_without_crashing(
@@ -558,6 +716,10 @@ class TelegramBotFlowTests(unittest.IsolatedAsyncioTestCase):
         results = kwargs["results"]
         self.assertEqual(len(results), 1)
         self.assertIn("inválido", results[0].title.lower())
+        self.assertEqual(
+            results[0].description,
+            "Usa números válidos (ej: 10, 10,50 o 10.50)",
+        )
 
     @patch("bot.BCVScrapper")
     async def test_inline_query_supports_slashless_commands_and_empty_hints(
@@ -569,7 +731,7 @@ class TelegramBotFlowTests(unittest.IsolatedAsyncioTestCase):
 
         await self.tg_bot.get_response(_make_inline_query_update("bcv 10"))
         results = self.mock_answer_inline_query.await_args.kwargs["results"]
-        self.assertIn("500.000", results[0].title)
+        self.assertIn("500,000", results[0].title)
 
         await self.tg_bot.get_response(_make_inline_query_update("bs"))
         results = self.mock_answer_inline_query.await_args.kwargs["results"]
@@ -608,7 +770,7 @@ class TelegramBotFlowTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_get_response_ignores_via_bot_messages(self):
         payload = _make_message_update(
-            "El precio del dólar es: `50.000` \nAl cambio sería: Bs. `500.000`",
+            "El precio del dólar es: `50,000` \nAl cambio sería: Bs. `500,000`",
             via_bot=True,
         )
         result = await self.tg_bot.get_response(payload)
@@ -634,6 +796,7 @@ class TelegramBotFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("foo`bar", kwargs["text"])
         self.assertNotIn("http://evil", kwargs["text"])
         self.assertIn("montos numéricos válidos", kwargs["text"])
+        self.assertIn("(ej: 10 o 10,50)", kwargs["text"])
 
     @patch("bot.commands.BCVScrapper")
     async def test_get_response_currency_not_found_returns_safe_spanish_error(
@@ -701,7 +864,7 @@ class TelegramBotFlowTests(unittest.IsolatedAsyncioTestCase):
         result_single = await self.tg_bot.get_response(
             _make_message_update("10", reply_to_message=prompt_msg)
         )
-        self.assertIn("Bs. `500.000`", result_single)
+        self.assertIn("Bs. `500,000`", result_single)
         self.assertNotIn(
             "reply_parameters", self.mock_send_message.await_args.kwargs
         )
@@ -710,7 +873,7 @@ class TelegramBotFlowTests(unittest.IsolatedAsyncioTestCase):
             _make_message_update("10 20", reply_to_message=prompt_msg)
         )
         self.assertIn("La suma de tus montos es: `30` $", result_multi)
-        self.assertIn("Bs. `1500.000`", result_multi)
+        self.assertIn("Bs. `1500,000`", result_multi)
 
     @patch("bot.commands.BCVScrapper")
     async def test_force_reply_to_bs_prompt_converts_amount(
@@ -726,7 +889,7 @@ class TelegramBotFlowTests(unittest.IsolatedAsyncioTestCase):
         result = await self.tg_bot.get_response(
             _make_message_update("500", reply_to_message=prompt_msg)
         )
-        self.assertIn("$ `10.000`", result)
+        self.assertIn("$ `10,000`", result)
 
     async def test_force_reply_to_manual_prompt_converts_and_reprompts_on_single_token(
         self,
@@ -826,7 +989,7 @@ class TelegramBotFlowTests(unittest.IsolatedAsyncioTestCase):
         bs_result = await self.tg_bot.get_response(
             _make_message_update("/bs 500", reply_to_message=prompt_msg)
         )
-        self.assertIn("$ `10.000`", bs_result)
+        self.assertIn("$ `10,000`", bs_result)
 
     @patch("bot.commands.BCVScrapper")
     async def test_reply_to_human_message_with_prompt_header_is_not_hijacked(
@@ -857,7 +1020,7 @@ class TelegramBotFlowTests(unittest.IsolatedAsyncioTestCase):
                 "@BolivarDolarBot 10 20", reply_to_message=prompt_msg
             )
         )
-        self.assertIn("Bs. `1500.000`", result)
+        self.assertIn("Bs. `1500,000`", result)
 
     @patch("bot.commands.BCVScrapper")
     async def test_force_reply_whitespace_or_mention_only_reprompts_without_scraping(

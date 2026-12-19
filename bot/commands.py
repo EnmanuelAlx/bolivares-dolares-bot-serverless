@@ -54,6 +54,12 @@ def build_force_reply(placeholder: str) -> ForceReply:
     )
 
 
+def format_decimal(value: Decimal | str) -> str:
+    if isinstance(value, Decimal):
+        return f"{value:f}".replace(".", ",")
+    return str(value).replace(".", ",")
+
+
 def format_bcv_usd_to_bs(
     price: Decimal, arguments: list[str]
 ) -> tuple[Decimal, str]:
@@ -62,8 +68,13 @@ def format_bcv_usd_to_bs(
     message = ""
     if len(arguments) > 1:
         sum_amounts = calculator.sum_amounts(arguments)
-        message = f"La suma de tus montos es: `{sum_amounts}` $ \n"
-    message += f"El precio del dólar es: `{price}` \nAl cambio sería: Bs. `{rate_change}`"
+        message = (
+            f"La suma de tus montos es: `{format_decimal(sum_amounts)}` $ \n"
+        )
+    message += (
+        f"El precio del dólar es: `{format_decimal(price)}` \n"
+        f"Al cambio sería: Bs. `{format_decimal(rate_change)}`"
+    )
     return rate_change, message
 
 
@@ -75,8 +86,13 @@ def format_bcv_bs_to_usd(
     message = ""
     if len(arguments) > 1:
         sum_amounts = calculator.sum_amounts(arguments)
-        message = f"La suma de tus montos es: Bs. `{sum_amounts}` \n"
-    message += f"El precio del dólar es: `{price}` \nAl cambio sería: $ `{rate_change}`"
+        message = (
+            f"La suma de tus montos es: Bs. `{format_decimal(sum_amounts)}` \n"
+        )
+    message += (
+        f"El precio del dólar es: `{format_decimal(price)}` \n"
+        f"Al cambio sería: $ `{format_decimal(rate_change)}`"
+    )
     return rate_change, message
 
 
@@ -88,8 +104,13 @@ def format_manual_usd_to_bs(
     message = ""
     if len(amounts) > 1:
         sum_amounts = calculator.sum_amounts(amounts)
-        message = f"La suma de tus montos es: `{sum_amounts}` $ \n"
-    message += f"Tu precio del dólar es: `{rate}` \nAl cambio sería: `{rate_change}` Bs"
+        message = (
+            f"La suma de tus montos es: `{format_decimal(sum_amounts)}` $ \n"
+        )
+    message += (
+        f"Tu precio del dólar es: `{format_decimal(rate)}` \n"
+        f"Al cambio sería: `{format_decimal(rate_change)}` Bs"
+    )
     return rate_change, message
 
 
