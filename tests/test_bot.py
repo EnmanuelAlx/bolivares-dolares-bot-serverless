@@ -8,8 +8,18 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import telegram
 
 import bot as bot_module
-from bot import MAX_ARG_LENGTH, MAX_ARGS, TelegramBot, parse_command
+from bot import (
+    MAX_ARG_LENGTH,
+    MAX_ARGS,
+    TelegramBot,
+    parse_command,
+    parse_reply_arguments,
+    resolve_reply_command,
+)
 from bot.commands import (
+    BCV_PROMPT_HEADER,
+    BS_PROMPT_HEADER,
+    MANUAL_PROMPT_HEADER,
     BCVCommand,
     BSCommand,
     CommandResponse,
@@ -59,10 +69,14 @@ BCV_MISSING_DOLAR_HTML = b"""
 
 
 def _make_message_update(
-    text: str | None, chat_id: int = 12345, via_bot: bool = False
+    text: str | None,
+    chat_id: int = 12345,
+    via_bot: bool = False,
+    message_id: int = 1,
+    reply_to_message: dict | None = None,
 ) -> dict:
     message = {
-        "message_id": 1,
+        "message_id": message_id,
         "date": 1700000000,
         "chat": {"id": chat_id, "type": "private"},
         "from": {"id": chat_id, "is_bot": False, "first_name": "Test"},
@@ -76,7 +90,38 @@ def _make_message_update(
             "first_name": "BolivarDolarBot",
             "username": "BolivarDolarBot",
         }
+    if reply_to_message is not None:
+        message["reply_to_message"] = reply_to_message
     return {"update_id": 100, "message": message}
+
+
+def _make_reply_message(
+    text: str,
+    is_bot: bool = True,
+    message_id: int = 10,
+    chat_id: int = 12345,
+) -> dict:
+    sender = (
+        {
+            "id": 99999,
+            "is_bot": True,
+            "first_name": "BolivarDolarBot",
+            "username": "BolivarDolarBot",
+        }
+        if is_bot
+        else {
+            "id": 54321,
+            "is_bot": False,
+            "first_name": "Human",
+        }
+    )
+    return {
+        "message_id": message_id,
+        "date": 1700000000,
+        "chat": {"id": chat_id, "type": "private"},
+        "from": sender,
+        "text": text,
+    }
 
 
 def _make_inline_query_update(query: str, query_id: str = "iq-1") -> dict:
@@ -134,6 +179,30 @@ class ParseCommandTests(unittest.TestCase):
         long_arg = "1" * (MAX_ARG_LENGTH + 1)
         with self.assertRaises(NotValidAmount):
             parse_command(f"/bcv {long_arg}")
+
+    def test_parse_reply_arguments_strips_mention_and_validates_all_tokens(self):
+        self.assertEqual(
+            parse_reply_arguments("@BolivarDolarBot 10 20"), ["10", "20"]
+        )
+        self.assertEqual(parse_reply_arguments("   "), [])
+        self.assertEqual(parse_reply_arguments("@BolivarDolarBot"), [])
+        with self.assertRaises(NotValidAmount):
+            parse_reply_arguments("1" * (MAX_ARG_LENGTH + 1))
+        with self.assertRaises(NotValidAmount):
+            parse_reply_arguments(" ".join(["1"] * (MAX_ARGS + 1)))
+
+    def test_resolve_reply_command_handles_empty_and_newline_only_reply_text(
+        self,
+    ):
+        bot = telegram.Bot("123:test")
+        for reply_text in ("", "\n", "   \n  "):
+            update = telegram.Update.de_json(
+                _make_message_update(
+                    "10", reply_to_message=_make_reply_message(reply_text)
+                ),
+                bot,
+            )
+            self.assertIsNone(resolve_reply_command(update.message))
 
 
 class PriceCalculatorValidationTests(unittest.TestCase):
@@ -193,39 +262,57 @@ class CommandsKeyboardAndBehaviorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response, CommandResponse(text="Command not found"))
 
     @patch("bot.commands.BCVScrapper")
-    async def test_empty_bcv_does_not_scrape_and_returns_button(
+    async def test_empty_bcv_does_not_scrape_and_returns_force_reply(
         self, mock_scrapper
     ):
         response = await BCVCommand().execute([])
         mock_scrapper.assert_not_called()
-        self.assertIn("/bcv 10", response.text)
-        self.assertIsNotNone(response.reply_markup)
-        btn = response.reply_markup.inline_keyboard[0][0]
-        self.assertEqual(btn.text, "💵 Escribir monto en USD")
-        self.assertEqual(btn.switch_inline_query_current_chat, "/bcv ")
+        self.assertEqual(response.text.splitlines()[0], BCV_PROMPT_HEADER)
+        self.assertIsInstance(response.reply_markup, telegram.ForceReply)
+        self.assertTrue(response.reply_markup.selective)
+        self.assertEqual(
+            response.reply_markup.input_field_placeholder,
+            "Ej: 10 o 10 20 30",
+        )
 
     @patch("bot.commands.BCVScrapper")
-    async def test_empty_bs_does_not_scrape_and_returns_button(
+    async def test_empty_bs_does_not_scrape_and_returns_force_reply(
         self, mock_scrapper
     ):
         response = await BSCommand().execute([])
         mock_scrapper.assert_not_called()
-        self.assertIn("/bs 365", response.text)
-        self.assertIsNotNone(response.reply_markup)
-        btn = response.reply_markup.inline_keyboard[0][0]
-        self.assertEqual(btn.text, "🇻🇪 Escribir monto en Bs")
-        self.assertEqual(btn.switch_inline_query_current_chat, "/bs ")
+        self.assertEqual(response.text.splitlines()[0], BS_PROMPT_HEADER)
+        self.assertIsInstance(response.reply_markup, telegram.ForceReply)
+        self.assertTrue(response.reply_markup.selective)
+        self.assertEqual(
+            response.reply_markup.input_field_placeholder,
+            "Ej: 365 o 365 420",
+        )
 
-    async def test_manual_without_enough_args_returns_button_without_value_error(
+    async def test_manual_without_enough_args_returns_force_reply_without_value_error(
         self,
     ):
         for args in ([], ["50"]):
             response = await ManualCommand().execute(args)
-            self.assertIn("/manual 50 10 15", response.text)
-            self.assertIsNotNone(response.reply_markup)
-            btn = response.reply_markup.inline_keyboard[0][0]
-            self.assertEqual(btn.text, "✏️ Escribir tasa y monto")
-            self.assertEqual(btn.switch_inline_query_current_chat, "/manual ")
+            self.assertEqual(
+                response.text.splitlines()[0], MANUAL_PROMPT_HEADER
+            )
+            self.assertIsInstance(response.reply_markup, telegram.ForceReply)
+            self.assertTrue(response.reply_markup.selective)
+            self.assertEqual(
+                response.reply_markup.input_field_placeholder,
+                "Ej: 50 10 15",
+            )
+
+    @patch("bot.commands.BCVScrapper")
+    async def test_bcv_and_bs_validate_arguments_before_scraping(
+        self, mock_scrapper
+    ):
+        with self.assertRaises(NotValidAmount):
+            await BCVCommand().execute(["hola"])
+        with self.assertRaises(NotValidAmount):
+            await BSCommand().execute(["hola"])
+        mock_scrapper.assert_not_called()
 
     @patch("bot.commands.BCVScrapper")
     async def test_bcv_with_arguments_preserves_conversion_format(
@@ -579,6 +666,222 @@ class TelegramBotFlowTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertIn("Error:", result)
         self.mock_send_message.assert_awaited_once()
+
+    @patch("bot.commands.BCVScrapper")
+    async def test_empty_bcv_sends_force_reply_with_reply_parameters(
+        self, mock_scrapper
+    ):
+        payload = _make_message_update("/bcv", message_id=42)
+        await self.tg_bot.get_response(payload)
+
+        mock_scrapper.assert_not_called()
+        self.mock_send_message.assert_awaited_once()
+        kwargs = self.mock_send_message.await_args.kwargs
+        self.assertIsInstance(kwargs["reply_markup"], telegram.ForceReply)
+        self.assertTrue(kwargs["reply_markup"].selective)
+        self.assertNotIn("reply_to_message_id", kwargs)
+        self.assertEqual(
+            kwargs["reply_parameters"],
+            telegram.ReplyParameters(
+                message_id=42, allow_sending_without_reply=True
+            ),
+        )
+
+    @patch("bot.commands.BCVScrapper")
+    async def test_force_reply_to_bcv_prompt_converts_single_and_multiple_amounts(
+        self, mock_scrapper
+    ):
+        mock_scrapper.return_value.get_dollar_price.return_value = Decimal(
+            "50.000"
+        )
+        prompt_msg = _make_reply_message(
+            f"{BCV_PROMPT_HEADER}\nResponde con uno o más montos en dólares (ej: 10 o 10 20)."
+        )
+
+        result_single = await self.tg_bot.get_response(
+            _make_message_update("10", reply_to_message=prompt_msg)
+        )
+        self.assertIn("Bs. `500.000`", result_single)
+        self.assertNotIn(
+            "reply_parameters", self.mock_send_message.await_args.kwargs
+        )
+
+        result_multi = await self.tg_bot.get_response(
+            _make_message_update("10 20", reply_to_message=prompt_msg)
+        )
+        self.assertIn("La suma de tus montos es: `30` $", result_multi)
+        self.assertIn("Bs. `1500.000`", result_multi)
+
+    @patch("bot.commands.BCVScrapper")
+    async def test_force_reply_to_bs_prompt_converts_amount(
+        self, mock_scrapper
+    ):
+        mock_scrapper.return_value.get_dollar_price.return_value = Decimal(
+            "50.000"
+        )
+        prompt_msg = _make_reply_message(
+            f"{BS_PROMPT_HEADER}\nResponde con uno o más montos en bolívares (ej: 365 o 365 420)."
+        )
+
+        result = await self.tg_bot.get_response(
+            _make_message_update("500", reply_to_message=prompt_msg)
+        )
+        self.assertIn("$ `10.000`", result)
+
+    async def test_force_reply_to_manual_prompt_converts_and_reprompts_on_single_token(
+        self,
+    ):
+        prompt_msg = _make_reply_message(
+            f"{MANUAL_PROMPT_HEADER}\nResponde con la tasa y uno o más montos en dólares (ej: 50 10 15)."
+        )
+
+        result = await self.tg_bot.get_response(
+            _make_message_update("50 10 15", reply_to_message=prompt_msg)
+        )
+        self.assertIn("`1250` Bs", result)
+        self.assertIsNone(self.mock_send_message.await_args.kwargs["reply_markup"])
+
+        reprompt_result = await self.tg_bot.get_response(
+            _make_message_update(
+                "50", message_id=77, reply_to_message=prompt_msg
+            )
+        )
+        self.assertEqual(
+            reprompt_result.splitlines()[0], MANUAL_PROMPT_HEADER
+        )
+        kwargs = self.mock_send_message.await_args.kwargs
+        self.assertIsInstance(kwargs["reply_markup"], telegram.ForceReply)
+        self.assertEqual(
+            kwargs["reply_parameters"],
+            telegram.ReplyParameters(
+                message_id=77, allow_sending_without_reply=True
+            ),
+        )
+
+    @patch("bot.commands.BCVScrapper")
+    async def test_force_reply_invalid_text_fails_fast_without_scraping_bcv(
+        self, mock_scrapper
+    ):
+        prompt_msg = _make_reply_message(
+            f"{BCV_PROMPT_HEADER}\nResponde con uno o más montos en dólares."
+        )
+        payload = _make_message_update("hola", reply_to_message=prompt_msg)
+
+        with self.assertLogs("bot", level="ERROR"):
+            result = await self.tg_bot.get_response(payload)
+
+        mock_scrapper.assert_not_called()
+        kwargs = self.mock_send_message.await_args.kwargs
+        self.assertEqual(result, kwargs["text"])
+        self.assertIsNone(kwargs["parse_mode"])
+        self.assertIn("montos numéricos válidos", result)
+
+    @patch("bot.commands.BCVScrapper")
+    async def test_force_reply_rejects_oversized_arg_and_too_many_tokens_without_scraping(
+        self, mock_scrapper
+    ):
+        prompt_msg = _make_reply_message(
+            f"{BCV_PROMPT_HEADER}\nResponde con uno o más montos en dólares."
+        )
+
+        oversized_payload = _make_message_update(
+            "1" * 40, reply_to_message=prompt_msg
+        )
+        with self.assertLogs("bot", level="ERROR"):
+            res_long = await self.tg_bot.get_response(oversized_payload)
+        self.assertIn("montos numéricos válidos", res_long)
+        self.assertIsNone(self.mock_send_message.await_args.kwargs["parse_mode"])
+
+        too_many_payload = _make_message_update(
+            " ".join(["1"] * (MAX_ARGS + 1)), reply_to_message=prompt_msg
+        )
+        with self.assertLogs("bot", level="ERROR"):
+            res_many = await self.tg_bot.get_response(too_many_payload)
+        self.assertIn("montos numéricos válidos", res_many)
+        self.assertIsNone(self.mock_send_message.await_args.kwargs["parse_mode"])
+
+        mock_scrapper.assert_not_called()
+
+    @patch("bot.commands.BCVScrapper")
+    async def test_force_reply_with_slash_command_dispatches_new_command(
+        self, mock_scrapper
+    ):
+        mock_scrapper.return_value.get_dollar_price.return_value = Decimal(
+            "50.000"
+        )
+        prompt_msg = _make_reply_message(
+            f"{BCV_PROMPT_HEADER}\nResponde con uno o más montos en dólares."
+        )
+
+        help_result = await self.tg_bot.get_response(
+            _make_message_update("/help", reply_to_message=prompt_msg)
+        )
+        self.assertIn("Los comandos disponibles son:", help_result)
+        self.assertIsInstance(
+            self.mock_send_message.await_args.kwargs["reply_markup"],
+            telegram.InlineKeyboardMarkup,
+        )
+        mock_scrapper.assert_not_called()
+
+        bs_result = await self.tg_bot.get_response(
+            _make_message_update("/bs 500", reply_to_message=prompt_msg)
+        )
+        self.assertIn("$ `10.000`", bs_result)
+
+    @patch("bot.commands.BCVScrapper")
+    async def test_reply_to_human_message_with_prompt_header_is_not_hijacked(
+        self, mock_scrapper
+    ):
+        human_msg = _make_reply_message(
+            f"{BCV_PROMPT_HEADER}\nHola, mira esto", is_bot=False
+        )
+        result = await self.tg_bot.get_response(
+            _make_message_update("10", reply_to_message=human_msg)
+        )
+
+        mock_scrapper.assert_not_called()
+        self.assertEqual(result, "Command not found")
+
+    @patch("bot.commands.BCVScrapper")
+    async def test_force_reply_strips_leading_mention_in_reply_text(
+        self, mock_scrapper
+    ):
+        mock_scrapper.return_value.get_dollar_price.return_value = Decimal(
+            "50.000"
+        )
+        prompt_msg = _make_reply_message(
+            f"{BCV_PROMPT_HEADER}\nResponde con uno o más montos en dólares."
+        )
+        result = await self.tg_bot.get_response(
+            _make_message_update(
+                "@BolivarDolarBot 10 20", reply_to_message=prompt_msg
+            )
+        )
+        self.assertIn("Bs. `1500.000`", result)
+
+    @patch("bot.commands.BCVScrapper")
+    async def test_force_reply_whitespace_or_mention_only_reprompts_without_scraping(
+        self, mock_scrapper
+    ):
+        prompt_msg = _make_reply_message(
+            f"{BCV_PROMPT_HEADER}\nResponde con uno o más montos en dólares."
+        )
+        for reply_text, msg_id in (("   ", 81), ("@BolivarDolarBot", 82)):
+            result = await self.tg_bot.get_response(
+                _make_message_update(
+                    reply_text, message_id=msg_id, reply_to_message=prompt_msg
+                )
+            )
+            self.assertEqual(result.splitlines()[0], BCV_PROMPT_HEADER)
+            kwargs = self.mock_send_message.await_args.kwargs
+            self.assertIsInstance(kwargs["reply_markup"], telegram.ForceReply)
+            self.assertEqual(
+                kwargs["reply_parameters"],
+                telegram.ReplyParameters(
+                    message_id=msg_id, allow_sending_without_reply=True
+                ),
+            )
+        mock_scrapper.assert_not_called()
 
 
 class BCVScrapperCacheAndSecurityTests(unittest.TestCase):

@@ -52,7 +52,7 @@ Serverless Telegram bot (`@BolivarDolarBot`) deployed on **Vercel Python Functio
 3. `TelegramBot.get_response` deserializes the update via `telegram.Update.de_json`:
    - If `update.inline_query` is present, `handle_inline_query` answers with live conversion `InlineQueryResultArticle`s (requires `/setinline` enabled in `@BotFather`). Error inline results use plain text (`parse_mode=None`) with `cache_time=0, is_personal=True`.
    - Messages with `update.message.via_bot` or without `text` are ignored.
-   - Otherwise `parse_command` strips any leading `@BotName` mention and `@BotName` command suffix, enforces argument count/length caps (`MAX_ARGS = 20`, `MAX_ARG_LENGTH = 32`), dispatches against `command_list` (falling back to `DefaultCommand`), and sends the `CommandResponse` with `ParseMode.MARKDOWN` and optional `InlineKeyboardMarkup`.
+   - Otherwise `parse_command` strips any leading `@BotName` mention and `@BotName` command suffix, enforces argument count/length caps (`MAX_ARGS = 20`, `MAX_ARG_LENGTH = 32`), resolves non-slash replies to bot-authored `ForceReply` prompts (`resolve_reply_command` + `parse_reply_arguments`), dispatches against `command_list` (falling back to `DefaultCommand`), and sends the `CommandResponse` with `ParseMode.MARKDOWN` and optional `InlineKeyboardMarkup` or `ForceReply` (using `ReplyParameters(..., allow_sending_without_reply=True)`).
 4. Exceptions inside `get_response` are logged safely (token URLs scrubbed, no raw traceback URL leaks), mapped via `_format_user_error` to fixed Spanish user-facing messages (never echoing raw user input or internal exception details), and sent with `parse_mode=None` inside a guarded `try/except` so blocked chats never crash the handler.
 
 ### Bot Commands (`bot/commands.py`)
@@ -61,9 +61,9 @@ Serverless Telegram bot (`@BolivarDolarBot`) deployed on **Vercel Python Functio
 | --- | --- | --- | --- |
 | `/start` | `StartCommand` | `/start` | Spanish welcome message + inline keyboard (`switch_inline_query_current_chat`) for `/bcv `, `/bs `, `/manual `. |
 | `/help` | `HelpCommand` | `/help` | Prints help for `/bcv`, `/bs`, `/manual`, `/start` + inline prefill keyboard. |
-| `/bcv` | `BCVCommand` | `/bcv <usd1> [usd2 ...]` | Uses BCV USD rate (cached in-memory for 5 min), sums USD inputs, converts USD → Bs. Without args, prompts with an inline prefill button without scraping. |
-| `/bs` | `BSCommand` | `/bs <bs1> [bs2 ...]` | Uses BCV USD rate (cached in-memory for 5 min), sums Bs inputs, converts Bs → USD (rounded to 3 decimals, `ROUND_HALF_EVEN`). Without args, prompts with an inline prefill button without scraping. |
-| `/manual` | `ManualCommand` | `/manual <rate> <usd1> [usd2 ...]` | Converts USD → Bs using the user-supplied rate (`> 0`). With `< 2` args, prompts with an inline prefill button instead of failing. |
+| `/bcv` | `BCVCommand` | `/bcv <usd1> [usd2 ...]` | Uses BCV USD rate (cached in-memory for 5 min), validates inputs before scraping, sums USD inputs, converts USD → Bs. Without args, prompts with stateless `ForceReply` (`selective=True`) without scraping. |
+| `/bs` | `BSCommand` | `/bs <bs1> [bs2 ...]` | Uses BCV USD rate (cached in-memory for 5 min), validates inputs before scraping, sums Bs inputs, converts Bs → USD (rounded to 3 decimals, `ROUND_HALF_EVEN`). Without args, prompts with stateless `ForceReply` (`selective=True`) without scraping. |
+| `/manual` | `ManualCommand` | `/manual <rate> <usd1> [usd2 ...]` | Converts USD → Bs using the user-supplied rate (`> 0`). With `< 2` args, prompts with stateless `ForceReply` (`selective=True`) instead of failing. |
 | *(fallback)* | `DefaultCommand` | any other text | Replies `"Command not found"`. |
 
 ## Setup, Development & Deployment

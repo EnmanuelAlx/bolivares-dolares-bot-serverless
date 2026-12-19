@@ -3,16 +3,25 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Optional
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+from telegram import ForceReply, InlineKeyboardButton, InlineKeyboardMarkup
 
 from scrapper import BCVScrapper
 from scrapper.models import PriceCalculator
+
+BCV_PROMPT_HEADER = "💵 USD → Bs (BCV)"
+BS_PROMPT_HEADER = "🇻🇪 Bs → USD (BCV)"
+MANUAL_PROMPT_HEADER = "✏️ Tasa manual"
+PROMPT_COMMAND_MAP = {
+    BCV_PROMPT_HEADER: "/bcv",
+    BS_PROMPT_HEADER: "/bs",
+    MANUAL_PROMPT_HEADER: "/manual",
+}
 
 
 @dataclass
 class CommandResponse:
     text: str
-    reply_markup: Optional[InlineKeyboardMarkup] = None
+    reply_markup: Optional[InlineKeyboardMarkup | ForceReply] = None
 
 
 def build_commands_keyboard() -> InlineKeyboardMarkup:
@@ -20,17 +29,17 @@ def build_commands_keyboard() -> InlineKeyboardMarkup:
         [
             [
                 InlineKeyboardButton(
-                    text="💵 USD → Bs (BCV)",
+                    text=BCV_PROMPT_HEADER,
                     switch_inline_query_current_chat="/bcv ",
                 ),
                 InlineKeyboardButton(
-                    text="🇻🇪 Bs → USD (BCV)",
+                    text=BS_PROMPT_HEADER,
                     switch_inline_query_current_chat="/bs ",
                 ),
             ],
             [
                 InlineKeyboardButton(
-                    text="✏️ Tasa manual",
+                    text=MANUAL_PROMPT_HEADER,
                     switch_inline_query_current_chat="/manual ",
                 ),
             ],
@@ -38,18 +47,10 @@ def build_commands_keyboard() -> InlineKeyboardMarkup:
     )
 
 
-def build_single_command_keyboard(
-    label: str, prefill: str
-) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        [
-            [
-                InlineKeyboardButton(
-                    text=label,
-                    switch_inline_query_current_chat=prefill,
-                )
-            ]
-        ]
+def build_force_reply(placeholder: str) -> ForceReply:
+    return ForceReply(
+        selective=True,
+        input_field_placeholder=placeholder[:64],
     )
 
 
@@ -157,13 +158,12 @@ Ejemplo: {self.command()} 10 20 30
         if not arguments:
             return CommandResponse(
                 text=(
-                    "Indica uno o más montos en dólares para convertir a Bs. a tasa BCV.\n"
-                    "Ej: `/bcv 10` o `/bcv 10 20`"
+                    f"{BCV_PROMPT_HEADER}\n"
+                    "Responde con uno o más montos en dólares (ej: `10` o `10 20`)."
                 ),
-                reply_markup=build_single_command_keyboard(
-                    "💵 Escribir monto en USD", "/bcv "
-                ),
+                reply_markup=build_force_reply("Ej: 10 o 10 20 30"),
             )
+        PriceCalculator(currency_price=Decimal("1")).validate_amounts(arguments)
         scrapper = BCVScrapper()
         price = scrapper.get_dollar_price()
         _, message = format_bcv_usd_to_bs(price, arguments)
@@ -185,13 +185,12 @@ Ejemplo: {self.command()} 365 423 342
         if not arguments:
             return CommandResponse(
                 text=(
-                    "Indica uno o más montos en bolívares para convertir a dólares a tasa BCV.\n"
-                    "Ej: `/bs 365` o `/bs 365 420`"
+                    f"{BS_PROMPT_HEADER}\n"
+                    "Responde con uno o más montos en bolívares (ej: `365` o `365 420`)."
                 ),
-                reply_markup=build_single_command_keyboard(
-                    "🇻🇪 Escribir monto en Bs", "/bs "
-                ),
+                reply_markup=build_force_reply("Ej: 365 o 365 420"),
             )
+        PriceCalculator(currency_price=Decimal("1")).validate_amounts(arguments)
         scrapper = BCVScrapper()
         price = scrapper.get_dollar_price()
         _, message = format_bcv_bs_to_usd(price, arguments)
@@ -213,12 +212,10 @@ Ejemplo: {self.command()} 40 10 15, donde el 40 es la tasa de cambio
         if len(arguments) < 2:
             return CommandResponse(
                 text=(
-                    "Indica la tasa y uno o más montos en dólares.\n"
-                    "Ej: `/manual 50 10 15`"
+                    f"{MANUAL_PROMPT_HEADER}\n"
+                    "Responde con la tasa y uno o más montos en dólares (ej: `50 10 15`)."
                 ),
-                reply_markup=build_single_command_keyboard(
-                    "✏️ Escribir tasa y monto", "/manual "
-                ),
+                reply_markup=build_force_reply("Ej: 50 10 15"),
             )
         rate, *amounts = arguments
         _, message = format_manual_usd_to_bs(rate, amounts)

@@ -5,6 +5,7 @@ from decimal import Decimal
 import telegram
 
 from bot.commands import (
+    PROMPT_COMMAND_MAP,
     AbstractCommand,
     DefaultCommand,
     command_list,
@@ -49,6 +50,27 @@ def parse_command(text: str) -> tuple[str, list[str]]:
     arguments = tokens[1:]
     _validate_arg_limits(arguments)
     return command, arguments
+
+
+def resolve_reply_command(message: telegram.Message) -> str | None:
+    reply_to = message.reply_to_message
+    if not reply_to or not reply_to.text:
+        return None
+    if not reply_to.from_user or not reply_to.from_user.is_bot:
+        return None
+    lines = reply_to.text.splitlines()
+    if not lines:
+        return None
+    first_line = lines[0].strip()
+    return PROMPT_COMMAND_MAP.get(first_line)
+
+
+def parse_reply_arguments(text: str) -> list[str]:
+    tokens = text.strip().split()
+    if tokens and tokens[0].startswith("@"):
+        tokens = tokens[1:]
+    _validate_arg_limits(tokens)
+    return tokens
 
 
 def _format_user_error(exc: Exception) -> str:
@@ -299,15 +321,29 @@ class TelegramBot:
 
             chat_id = update.message.chat.id
             command, arguments = parse_command(update.message.text)
+            if not command.startswith("/"):
+                replied_command = resolve_reply_command(update.message)
+                if replied_command:
+                    command = replied_command
+                    arguments = parse_reply_arguments(update.message.text)
 
             cmd_response = await self._get_commands(command).execute(arguments)
             response = cmd_response.text
-            await self.bot.send_message(
-                chat_id=chat_id,
-                text=response,
-                parse_mode=telegram.constants.ParseMode.MARKDOWN,
-                reply_markup=cmd_response.reply_markup,
-            )
+            send_kwargs = {
+                "chat_id": chat_id,
+                "text": response,
+                "parse_mode": telegram.constants.ParseMode.MARKDOWN,
+                "reply_markup": cmd_response.reply_markup,
+            }
+            if (
+                isinstance(cmd_response.reply_markup, telegram.ForceReply)
+                and update.message.message_id
+            ):
+                send_kwargs["reply_parameters"] = telegram.ReplyParameters(
+                    message_id=update.message.message_id,
+                    allow_sending_without_reply=True,
+                )
+            await self.bot.send_message(**send_kwargs)
         except Exception as exc:
             log.error(
                 "Error processing update (%s): %s",
