@@ -1,0 +1,11 @@
+.env*
+env/
+.venv/
+tests/
+scripts/
+.codegraph/
+.git/
+__pycache__/
+*.pyc
+README.md
+AGENTS.md

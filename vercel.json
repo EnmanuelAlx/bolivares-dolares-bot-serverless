@@ -1,0 +1,15 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "rewrites": [
+    { "source": "/", "destination": "/api/webhook" },
+    { "source": "/health_check", "destination": "/api/webhook" },
+    { "source": "/health-check", "destination": "/api/webhook" }
+  ],
+  "functions": {
+    "api/webhook.py": {
+      "maxDuration": 15,
+      "includeFiles": "scrapper/certs/sectigo-ov-r36.pem",
+      "excludeFiles": "{tests/**,scripts/**,.env*,env/**,.venv/**,.codegraph/**,README.md,AGENTS.md}"
+    }
+  }
+}

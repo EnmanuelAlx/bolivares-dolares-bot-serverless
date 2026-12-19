@@ -1,0 +1,14 @@
+[project]
+name = "bolivares-dolares-bot"
+version = "1.0.0"
+requires-python = ">=3.11"
+dependencies = [
+    "beautifulsoup4==4.12.3",
+    "certifi==2024.8.30",
+    "httpcore[asyncio]==1.0.5",
+    "python-telegram-bot==21.4",
+    "requests==2.32.3",
+]
+
+[tool.vercel]
+entrypoint = "api.webhook:handler"

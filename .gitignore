@@ -1,7 +1,9 @@
-node_modules
-.serverless
-package-lock.json
+.vercel
+.codegraph/
+.venv/
+env/
 __pycache__/
+*.pyc
 .env*
-serverless.env.yml
+!.env.example
 .vscode
